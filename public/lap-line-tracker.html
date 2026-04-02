@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lap-line Tracker</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #101218;
+      --panel: #1b2030;
+      --panel-border: #2b3249;
+      --text: #edf1ff;
+      --muted: #b8c0d9;
+      --accent: #2f86ff;
+      --danger: #ff6b6b;
+      --ok: #21c76f;
+    }
+
+    * {
+      box-sizing: border-box;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 1rem;
+    }
+
+    .card {
+      width: min(1000px, 100%);
+      border: 1px solid var(--panel-border);
+      background: var(--panel);
+      border-radius: 14px;
+      padding: 1rem;
+    }
+
+    h1 {
+      margin: 0 0 0.75rem;
+      font-size: clamp(1.2rem, 2.4vw, 1.8rem);
+    }
+
+    .muted {
+      color: var(--muted);
+      margin-top: 0;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    /* Auth area intentionally separated so no race controls are shown
+       before successful observer authentication. */
+    .auth-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 0.6rem;
+      margin-top: 0.9rem;
+    }
+
+    input,
+    button {
+      border-radius: 10px;
+      border: 1px solid var(--panel-border);
+      color: var(--text);
+      background: #111629;
+      padding: 0.75rem 0.9rem;
+      font-size: 1rem;
+    }
+
+    button {
+      cursor: pointer;
+      background: var(--accent);
+      border-color: transparent;
+      font-weight: 600;
+    }
+
+    button:disabled {
+      cursor: not-allowed;
+      opacity: 0.55;
+    }
+
+    .status-row {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.6rem;
+      margin-bottom: 0.8rem;
+    }
+
+    .pill {
+      border: 1px solid var(--panel-border);
+      border-radius: 10px;
+      padding: 0.6rem 0.75rem;
+      color: var(--muted);
+      background: #141a2b;
+    }
+
+    .message {
+      min-height: 1.5rem;
+      margin: 0.2rem 0 1rem;
+      color: var(--muted);
+    }
+
+    .message.error {
+      color: var(--danger);
+    }
+
+    .message.ok {
+      color: var(--ok);
+    }
+
+    /* Large tappable controls are critical for fast lap capture.
+       We enforce a large min-height regardless of orientation. */
+    .cars-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 0.8rem;
+    }
+
+    .car-btn {
+      min-height: 140px;
+      font-size: clamp(2rem, 8vw, 3.4rem);
+      font-weight: 800;
+      letter-spacing: 1px;
+      touch-action: manipulation;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .car-btn.flash {
+      filter: brightness(1.16);
+    }
+
+    .ended-note {
+      border: 1px dashed var(--panel-border);
+      border-radius: 10px;
+      padding: 0.9rem;
+      color: var(--muted);
+      background: #141a2b;
+    }
+
+    @media (orientation: portrait) {
+      .car-btn {
+        min-height: 120px;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .auth-row {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- Lock screen exists to match requirement:
+       observer must provide access key before using tracker actions. -->
+  <section id="authScreen" class="card">
+    <h1>Lap-line Tracker Access</h1>
+    <p class="muted">Enter observer access key to unlock lap controls.</p>
+    <div class="auth-row">
+      <input id="observerKeyInput" type="password" placeholder="Observer key" autocomplete="off" />
+      <button id="unlockBtn" type="button">Unlock</button>
+    </div>
+    <p id="authMessage" class="message"></p>
+  </section>
+
+  <!-- Main tracker area: only shown after successful auth.
+       This keeps unauthenticated users away from race inputs. -->
+  <main id="trackerScreen" class="card hidden">
+    <h1>Lap-line Tracker</h1>
+    <div class="status-row">
+      <div class="pill">Race mode: <strong id="raceModeLabel">-</strong></div>
+      <div class="pill">Cars loaded: <strong id="carsCountLabel">0</strong></div>
+    </div>
+    <p id="trackerMessage" class="message"></p>
+    <section id="carsGrid" class="cars-grid"></section>
+    <section id="endedNote" class="ended-note hidden">
+      Race session has been ended by the Safety Official. Lap buttons are disabled.
+    </section>
+  </main>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    // Socket is opened once, but race actions only become available after auth.
+    const socket = io();
+
+    const authScreen = document.getElementById('authScreen');
+    const trackerScreen = document.getElementById('trackerScreen');
+    const observerKeyInput = document.getElementById('observerKeyInput');
+    const unlockBtn = document.getElementById('unlockBtn');
+    const authMessage = document.getElementById('authMessage');
+
+    const raceModeLabel = document.getElementById('raceModeLabel');
+    const carsCountLabel = document.getElementById('carsCountLabel');
+    const trackerMessage = document.getElementById('trackerMessage');
+    const carsGrid = document.getElementById('carsGrid');
+    const endedNote = document.getElementById('endedNote');
+
+    let isAuthenticated = false;
+    let latestState = null;
+    let hadActiveSession = false;
+    let raceSessionEnded = false;
+
+    function setMessage(el, text, kind) {
+      el.textContent = text || '';
+      el.className = 'message';
+      if (kind) el.classList.add(kind);
+    }
+
+    function prettifyMode(mode) {
+      if (!mode) return '-';
+      return mode.charAt(0).toUpperCase() + mode.slice(1);
+    }
+
+    // We derive car buttons from currentSession drivers so observer sees
+    // only currently relevant cars, each identified by car number.
+    function getCurrentCarNumbers(state) {
+      if (!state || !state.currentSession || !Array.isArray(state.currentSession.drivers)) {
+        return [];
+      }
+      return state.currentSession.drivers
+        .map((driver) => driver.car)
+        .filter((car) => Number.isInteger(car))
+        .sort((a, b) => a - b);
+    }
+
+    function renderCarButtons(carNumbers, disabled) {
+      carsGrid.innerHTML = '';
+      carNumbers.forEach((carNumber) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'car-btn';
+        btn.textContent = String(carNumber);
+        btn.disabled = disabled;
+
+        btn.addEventListener('click', () => {
+          if (raceSessionEnded) return;
+
+          // Short visual lock helps avoid duplicate taps from accidental double-touch.
+          btn.disabled = true;
+          btn.classList.add('flash');
+
+          socket.emit('recordLap', { carNumber }, (response) => {
+            if (!response || !response.success) {
+              setMessage(trackerMessage, response?.message || 'Could not record lap', 'error');
+            } else {
+              setMessage(trackerMessage, `Lap recorded for car ${carNumber}`, 'ok');
+            }
+
+            setTimeout(() => {
+              btn.disabled = raceSessionEnded;
+              btn.classList.remove('flash');
+            }, 150);
+          });
+        });
+
+        carsGrid.appendChild(btn);
+      });
+    }
+
+    // Core UI state reducer for observer screen:
+    // - keeps buttons active while a session exists (including finish mode),
+    // - and disables controls only when session is formally ended.
+    function applyState(state) {
+      latestState = state;
+      raceModeLabel.textContent = prettifyMode(state.raceMode);
+
+      const hasCurrentSession = Boolean(state.currentSession);
+      if (hasCurrentSession) hadActiveSession = true;
+
+      // Session end is inferred when there was an active session and now none.
+      if (hadActiveSession && !hasCurrentSession) {
+        raceSessionEnded = true;
+      }
+
+      const carNumbers = getCurrentCarNumbers(state);
+      carsCountLabel.textContent = String(carNumbers.length);
+
+      if (raceSessionEnded) {
+        endedNote.classList.remove('hidden');
+        setMessage(trackerMessage, 'Race session ended. Buttons are disabled.', null);
+        renderCarButtons(carNumbers, true);
+        return;
+      }
+
+      endedNote.classList.add('hidden');
+
+      if (!hasCurrentSession) {
+        setMessage(trackerMessage, 'Waiting for active race session...', null);
+        renderCarButtons([], true);
+        return;
+      }
+
+      if (state.raceMode === 'finish') {
+        setMessage(trackerMessage, 'Finish mode active. Continue recording crossings until session ends.', null);
+      } else {
+        setMessage(trackerMessage, 'Tap a car number whenever that car crosses the lap line.', null);
+      }
+
+      renderCarButtons(carNumbers, false);
+    }
+
+    unlockBtn.addEventListener('click', () => {
+      const key = observerKeyInput.value.trim();
+      if (!key) {
+        setMessage(authMessage, 'Please enter observer key.', 'error');
+        return;
+      }
+
+      unlockBtn.disabled = true;
+      setMessage(authMessage, 'Authenticating...', null);
+
+      socket.emit('auth', { role: 'observer', key }, (response) => {
+        unlockBtn.disabled = false;
+
+        if (!response || !response.success) {
+          setMessage(authMessage, response?.message || 'Authentication failed.', 'error');
+          observerKeyInput.focus();
+          observerKeyInput.select();
+          return;
+        }
+
+        isAuthenticated = true;
+        setMessage(authMessage, '', null);
+        authScreen.classList.add('hidden');
+        trackerScreen.classList.remove('hidden');
+        observerKeyInput.value = '';
+
+        if (latestState) applyState(latestState);
+      });
+    });
+
+    observerKeyInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') unlockBtn.click();
+    });
+
+    // We cache state updates before auth and render immediately after unlock
+    // so the observer sees current race data without manual refresh.
+    socket.on('stateUpdate', (state) => {
+      latestState = state;
+      if (isAuthenticated) applyState(state);
+    });
+
+    socket.on('connect_error', () => {
+      if (!isAuthenticated) {
+        setMessage(authMessage, 'Connection failed. Check server and try again.', 'error');
+      } else {
+        setMessage(trackerMessage, 'Connection problem. Attempting to reconnect...', 'error');
+      }
+    });
+  </script>
+</body>
+</html>

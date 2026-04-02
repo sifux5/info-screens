@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html>
+<body>
+<h3>Safety Official</h3>
+<button onclick="doSafetyAuth()">Auth (Safety)</button>
+<button onclick="doStartRace()">Start Race</button>
+<button onclick="doChangeMode('hazard')">Hazard</button>
+<button onclick="doChangeMode('safe')">Safe</button>
+<button onclick="doChangeMode('finish')">Finish</button>
+<button onclick="doEndSession()">End Session</button>
+
+<h3>Receptionist</h3>
+<button onclick="doReceptionistAuth()">Auth (Receptionist)</button>
+<button onclick="doAddSession()">Add Session</button>
+<button onclick="doAddDriver()">Add Driver (Alex)</button>
+
+<h3>Observer</h3>
+<button onclick="doObserverAuth()">Auth (Observer)</button>
+<button onclick="doRecordLap()">Record Lap (Car 1)</button>
+
+<h3>Muud</h3>
+<button onclick="doAuthWrong()">Vale Key Test</button>
+<button onclick="document.getElementById('log').textContent=''">Tühjenda</button>
+
+<pre id="log"></pre>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+    const socket = io();
+    const log = document.getElementById('log');
+
+    socket.on('stateUpdate', (state) => {
+      log.textContent += 'STATE: ' + JSON.stringify(state) + '\n';
+    });
+
+    socket.on('timerUpdate', (data) => {
+      log.textContent += 'TIMER: ' + data.timeRemaining + 's\n';
+    });
+
+    function doReceptionistAuth() {
+      socket.emit('auth', { role: 'receptionist', key: 'abc123' }, (res) => {
+        log.textContent += 'AUTH receptionist: ' + JSON.stringify(res) + '\n';
+      });
+    }
+
+    function doSafetyAuth() {
+      socket.emit('auth', { role: 'safety', key: 'ghi789' }, (res) => {
+        log.textContent += 'AUTH safety: ' + JSON.stringify(res) + '\n';
+      });
+    }
+
+    function doObserverAuth() {
+      socket.emit('auth', { role: 'observer', key: 'def456' }, (res) => {
+        log.textContent += 'AUTH observer: ' + JSON.stringify(res) + '\n';
+      });
+    }
+
+    function doAddSession() {
+      socket.emit('addSession', (res) => {
+        log.textContent += 'SESSION: ' + JSON.stringify(res) + '\n';
+      });
+    }
+
+    function doAddDriver() {
+      socket.emit('addDriver', { sessionId: 1, name: 'Alex' }, (res) => {
+        log.textContent += 'DRIVER: ' + JSON.stringify(res) + '\n';
+      });
+    }
+
+    function doStartRace() {
+      socket.emit('startRace', (res) => {
+        log.textContent += 'START RACE: ' + JSON.stringify(res) + '\n';
+      });
+    }
+
+    function doChangeMode(mode) {
+      socket.emit('changeMode', { mode }, (res) => {
+        log.textContent += 'MODE ' + mode + ': ' + JSON.stringify(res) + '\n';
+      });
+    }
+
+    function doRecordLap() {
+      socket.emit('recordLap', { carNumber: 1 }, (res) => {
+        log.textContent += 'LAP: ' + JSON.stringify(res) + '\n';
+      });
+    }
+
+    function doEndSession() {
+      socket.emit('endSession', (res) => {
+        log.textContent += 'END SESSION: ' + JSON.stringify(res) + '\n';
+      });
+    }
+
+    function doAuthWrong() {
+      const start = Date.now();
+      socket.emit('auth', { role: 'receptionist', key: 'valekey' }, (res) => {
+        const delay = Date.now() - start;
+        log.textContent += 'VALE KEY: ' + JSON.stringify(res) + ' (' + delay + 'ms)\n';
+      });
+    }
+</script>
+</body>
+</html>
